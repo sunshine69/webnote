@@ -1,8 +1,8 @@
 package models
 
 import (
-	"os"
 	"log"
+	"os"
 	"testing"
 )
 

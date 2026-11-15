@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/gorilla/sessions"
 	"github.com/jbrodriguez/mlog"
@@ -342,7 +343,8 @@ func SetupAppDatabase() {
 		attempt_count integer,
 		last_login integer,
 		pref_id integer default 0,
-		totp_passwd text
+		totp_passwd text,
+		jwt_secret text NOT NULL DEFAULT ''
 		);
 	CREATE UNIQUE INDEX IF NOT EXISTS useremailidx ON user(email);
 
@@ -388,6 +390,9 @@ func SetupAppDatabase() {
 		tx.Rollback()
 	}
 	tx.Commit()
+	// NOT NULL DEFAULT '' matters: ALTER TABLE fills existing rows with the
+	// default, so a migrated database has no NULL secrets to trip over.
+	migrateAddColumn(DB, "user", "jwt_secret", "text NOT NULL DEFAULT ''")
 	DB.Close()
 	if os.Getenv("DB_STORAGE_ON_CIFS") == "true" {
 		source, err := os.Open("/tmp/tmp-gonote.sqlite3")
@@ -408,6 +413,35 @@ func SetupAppDatabase() {
 		mlog.Info("Copy %d bytes", nBytes)
 		os.Remove("/tmp/tmp-gonote.sqlite3")
 	}
+}
+
+// migrateAddColumn - CREATE TABLE IF NOT EXISTS never changes an existing table,
+// so a column added to the schema above would be missing on every database that
+// was created before it. SQLite has no "ADD COLUMN IF NOT EXISTS", so read the
+// column list first and only ALTER when the column is genuinely absent. Safe to
+// call on every startup.
+func migrateAddColumn(db *sql.DB, table, column, definition string) {
+	rows, e := db.Query(fmt.Sprintf(`SELECT name FROM pragma_table_info('%s')`, table))
+	if e != nil {
+		mlog.Warning("can not inspect columns of %s: %v\n", table, e)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if e := rows.Scan(&name); e == nil && strings.EqualFold(name, column) {
+			return // already migrated
+		}
+	}
+	// Close before running the DDL: an open result set holds sqlite's read lock
+	// and the ALTER TABLE would fail with a locked-database error.
+	rows.Close()
+	q := fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, definition)
+	if _, e := db.Exec(q); e != nil {
+		mlog.Warning("migration %q failed: %v\n", q, e)
+		return
+	}
+	mlog.Info("migrated: added column %s.%s\n", table, column)
 }
 
 // CheckPerm - Check permission to do an operation on a object

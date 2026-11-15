@@ -40,7 +40,7 @@ func Migrate() {
 			&aNote.Title, &dateLog, &nContent, &nURL,
 			&nFlags, &timeStamp, &aNote.Permission, &aNote.RawEditor,
 		); err != nil {
-			mlog.Fatal("Scan result %v\n", err)
+			mlog.Fatalf("Scan result %v\n", err)
 		}
 		if nContent.Valid {
 			aNote.Content = nContent.String

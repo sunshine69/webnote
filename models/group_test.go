@@ -2,16 +2,19 @@ package models
 
 import (
 	"log"
-	"os"
 	"testing"
 )
+
+// TestMisc - saving a group inserts it and gives it an id. The database comes
+// from TestMain.
 func TestMisc(t *testing.T) {
-	os.Setenv("DBPATH", "testwebnote.db")
-	// SetupDefaultConfig()
-	// SetupAppDatabase()
-	g := Group{
-		Name: "newgroup",
-	}
+	g := &Group{Name: "newgroup", Description: "created by TestMisc"}
 	g.Save()
-	log.Println(g)
+	if g.ID == 0 {
+		t.Fatalf("group was not saved")
+	}
+	if GetGroup("newgroup") == nil {
+		t.Fatalf("GetGroup can not read back the group")
+	}
+	log.Println(g.Name, g.ID)
 }

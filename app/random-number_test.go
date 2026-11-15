@@ -1,31 +1,27 @@
 package app
 
-import "testing"
+import (
+	"testing"
 
+	u "github.com/sunshine69/golang-tools/utils"
+)
+
+// TestGenerateRandom - the random helper lives in golang-tools; the app uses it
+// for attachment keys and one-line casts.
 func TestGenerateRandom(t *testing.T) {
 	tests := []struct {
-		name   string
-		max    uint64
-		expect bool // Whether the output is within [0, max]
+		name string
+		max  uint64
 	}{
-		{"max=100", 100, true},
-		{"max=18446744073709551615", ^uint64(0), true}, // max uint64 value
+		{"max=100", 100},
+		{"max uint64", ^uint64(0)},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := GenerateRandom(tt.max)
-			if result > tt.max {
-				t.Errorf("Expected %d to be <= %d, got %d", result, tt.max, result)
+		for i := 0; i < 10; i++ {
+			if got := u.GenerateRandom(tt.max); got > tt.max {
+				t.Errorf("%s: got %d which is above max %d", tt.name, got, tt.max)
 			}
-		})
-	}
-
-	// Additional test: 10 random values for max=100
-	for i := 0; i < 10; i++ {
-		result := GenerateRandom(100)
-		if result > 100 {
-			t.Errorf("Unexpected value %d outside [0, 100]", result)
 		}
 	}
 }

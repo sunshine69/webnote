@@ -13,9 +13,15 @@ import (
 )
 
 type User struct {
-	ID           int64
-	GroupNames   string //coma sep group names
-	Groups       []*Group
+	ID         int64
+	GroupNames string //coma sep group names
+	Groups     []*Group
+	// DisplayName - what the templates show as "Hi <user>". For a real user it
+	// is the email; for a JWT authenticated request it is the token's subject or
+	// email plus the auth method (see models.IdentityFromJWT).
+	DisplayName string
+	// AuthMethod - "session" or "jwt". Empty means not authenticated.
+	AuthMethod   string
 	FirstName    string
 	LastName     string
 	Email        string
@@ -31,6 +37,13 @@ type User struct {
 	LastLogin    int64
 	PrefID       int8
 	TotpPassword string
+	// JWTSecret - optional per-user HMAC secret. When set, a JWT naming this user
+	// is validated against THIS secret instead of the shared API_KEY, so one
+	// user's secret cannot mint another user's token. Empty means "fall back to
+	// the global key". json:"-" keeps it out of the user search JSON. It is stored
+	// in plain text because HMAC verification needs the secret itself - it cannot
+	// be hashed the way a login password is.
+	JWTSecret string `json:"-"`
 }
 
 // update - Only be called from the GetUserXXX which complete the user object with external objects, references etc.
@@ -126,8 +139,9 @@ func (n *User) Save() {
 			pref_id,
 			salt_length,
 			passwd,
-			totp_passwd) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);`
-		res, e := tx.Exec(sql, n.FirstName, n.LastName, n.Email, n.Address, n.HomePhone, n.WorkPhone, n.MobilePhone, n.ExtraInfo, n.LastAttempt, n.AttemptCount, n.LastLogin, n.PrefID, n.SaltLength, n.PasswordHash, n.TotpPassword)
+			totp_passwd,
+			jwt_secret) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);`
+		res, e := tx.Exec(sql, n.FirstName, n.LastName, n.Email, n.Address, n.HomePhone, n.WorkPhone, n.MobilePhone, n.ExtraInfo, n.LastAttempt, n.AttemptCount, n.LastLogin, n.PrefID, n.SaltLength, n.PasswordHash, n.TotpPassword, n.JWTSecret)
 		//There seems to be a race condition/bug in sqlite3 driver when dealing with type. If we set passwd not null default "", somehow at a stage golang sqlite see the next fields 'salt_length' after is of type text rather than integer and when scanning causing error.
 		//We have to insert it in the passwd and all other empty string to avoid null.
 		if e != nil {
@@ -197,8 +211,9 @@ func GetUserByID(id int64) *User {
 		last_attempt,
 		attempt_count,
 		last_login,
-		pref_id
-		FROM user WHERE id = $1`, id).Scan(&u.ID, &u.FirstName, &u.LastName, &u.Email, &u.Address, &u.PasswordHash, &u.SaltLength, &u.TotpPassword, &u.HomePhone, &u.WorkPhone, &u.MobilePhone, &u.ExtraInfo, &u.LastAttempt, &u.AttemptCount, &u.LastLogin, &u.PrefID); e != nil {
+		pref_id,
+		COALESCE(jwt_secret, '') AS jwt_secret
+		FROM user WHERE id = $1`, id).Scan(&u.ID, &u.FirstName, &u.LastName, &u.Email, &u.Address, &u.PasswordHash, &u.SaltLength, &u.TotpPassword, &u.HomePhone, &u.WorkPhone, &u.MobilePhone, &u.ExtraInfo, &u.LastAttempt, &u.AttemptCount, &u.LastLogin, &u.PrefID, &u.JWTSecret); e != nil {
 		mlog.Info("- Can not find user ID '%d' - %v\n", id, e)
 		return nil
 	}
@@ -227,8 +242,9 @@ func GetUser(email string) *User {
 		last_attempt,
 		attempt_count,
 		last_login,
-		pref_id
-		FROM user WHERE email = $1`, email).Scan(&u.ID, &u.FirstName, &u.LastName, &u.Email, &u.Address, &u.PasswordHash, &u.SaltLength, &u.TotpPassword, &u.HomePhone, &u.WorkPhone, &u.MobilePhone, &u.ExtraInfo, &u.LastAttempt, &u.AttemptCount, &u.LastLogin, &u.PrefID); e != nil {
+		pref_id,
+		COALESCE(jwt_secret, '') AS jwt_secret
+		FROM user WHERE email = $1`, email).Scan(&u.ID, &u.FirstName, &u.LastName, &u.Email, &u.Address, &u.PasswordHash, &u.SaltLength, &u.TotpPassword, &u.HomePhone, &u.WorkPhone, &u.MobilePhone, &u.ExtraInfo, &u.LastAttempt, &u.AttemptCount, &u.LastLogin, &u.PrefID, &u.JWTSecret); e != nil {
 		mlog.Info("- Can not find user email '%s' - %v\n", email, e)
 		return nil
 	}
@@ -310,6 +326,32 @@ func (user *User) SetUserPassword(p string) {
 	user.PasswordHash = PasswordHash
 }
 
+// SetJWTSecret - store a per-user HMAC secret used to validate JWT tokens that
+// name this user. An empty secret clears it and the user falls back to the
+// shared API_KEY. It is stored in plain text (HMAC verification needs the secret
+// itself, unlike a login password which is hashed).
+func (user *User) SetJWTSecret(secret string) {
+	DB := GetDB("")
+	defer DB.Close()
+	tx, _ := DB.Begin()
+	sql := `UPDATE user SET jwt_secret = $1 WHERE email = $2`
+	if _, e := tx.Exec(sql, secret, user.Email); e != nil {
+		tx.Rollback()
+		mlog.Warning("SetJWTSecret can not update user %v\n", e)
+		return
+	}
+	tx.Commit()
+	user.JWTSecret = secret
+}
+
+// GenerateJWTSecret - mint a fresh random secret, save it, and return it so it
+// can be shown to the user once.
+func (user *User) GenerateJWTSecret() string {
+	secret := u.GenRandomString(34)
+	user.SetJWTSecret(secret)
+	return secret
+}
+
 func (u *User) SaveUserOTP() {
 	DB := GetDB("")
 	defer DB.Close()
@@ -344,7 +386,8 @@ func SearchUser(kw string) []*User {
 		last_attempt,
 		attempt_count,
 		last_login,
-		pref_id
+		pref_id,
+		COALESCE(jwt_secret, '') AS jwt_secret
 		FROM user WHERE email like "%%%s%%"`, kw)
 	res, e := DB.Query(q)
 	if e != nil {
@@ -353,7 +396,7 @@ func SearchUser(kw string) []*User {
 	o := []*User{}
 	for res.Next() {
 		n := &User{}
-		res.Scan(&n.ID, &n.FirstName, &n.LastName, &n.Email, &n.Address, &n.PasswordHash, &n.SaltLength, &n.TotpPassword, &n.HomePhone, &n.WorkPhone, &n.MobilePhone, &n.ExtraInfo, &n.LastAttempt, &n.AttemptCount, &n.LastLogin, &n.PrefID)
+		res.Scan(&n.ID, &n.FirstName, &n.LastName, &n.Email, &n.Address, &n.PasswordHash, &n.SaltLength, &n.TotpPassword, &n.HomePhone, &n.WorkPhone, &n.MobilePhone, &n.ExtraInfo, &n.LastAttempt, &n.AttemptCount, &n.LastLogin, &n.PrefID, &n.JWTSecret)
 
 		n.update()
 		o = append(o, n)

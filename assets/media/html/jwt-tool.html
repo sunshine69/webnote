@@ -103,10 +103,19 @@
       <label for="header">Header (JSON):</label>
       <textarea id="header">{"alg": "HS256", "typ": "JWT"}</textarea>
       <label for="payload">Payload (JSON):</label>
-      <textarea id="payload" rows="15">{"sub": "your-sub", "name": "John Doe", "iat": 1516239022}</textarea>
+      <textarea id="payload" rows="15">{
+  "sub": "your-sub",
+  "name": "John Doe",
+  "user": "admin@example.com",
+  "iat": 1516239022,
+  "exp": 1516252800
+}</textarea>
       <div id="hs256Inputs">
         <label for="secret">Secret:</label>
         <input type="text" id="secret" value="your-256-bit-secret">
+        <p style="font-size: 0.85em; color: #666; margin-top: 6px;">Use the server's API_KEY, unless
+        the user named in the payload has their own JWT secret set on the /edituser page &mdash; then
+        only that secret works for their tokens.</p>
       </div>
       <div id="rs256Inputs" style="display: none;">
         <label for="privateKey">Private Key:</label>
