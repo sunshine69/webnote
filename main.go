@@ -1116,7 +1116,22 @@ func main() {
 
 	ServerPort = *port
 
-	os.Setenv("DBPATH", *dbPath)
+	// Resolve the database path once, here. -db wins; the DBPATH environment
+	// variable is only the fallback for the containers that set it. It has to
+	// be published through SetDBPath rather than the environment alone: main's
+	// init() reads the config tables before the flags are parsed, so the path
+	// first seen is not the one -db names.
+	dbFile := *dbPath
+	if dbFile == "" {
+		dbFile = os.Getenv("DBPATH")
+	}
+	if dbFile == "" && *cmd != "" {
+		fmt.Printf("no database: pass -db /path/to/webnote.db\n")
+		os.Exit(1)
+	}
+	m.SetDBPath(dbFile)
+	dbPath = &dbFile
+
 	if *cmd == "db_migrate" {
 		// Handle it here, before anything reads the config tables: the command
 		// only needs the schema, and a database old or broken enough to need it

@@ -93,11 +93,25 @@ func SaveSessionVal(r *http.Request, w *http.ResponseWriter, k string, defaultVa
 	ses.Save(r, *w)
 }
 
+// SetDBPath - publish the database path: the -db flag in main, the DBPATH
+// environment variable for anything reading it directly, and the package copy.
+// All three have to name the same file because every model function opens the
+// database through GetDB("").
+func SetDBPath(path string) {
+	DBPATH = path
+	os.Setenv("DBPATH", path)
+}
+
 // GetDB -
 func GetDB(dbPath string) *sql.DB {
 	if dbPath == "" {
-		if DBPATH == "" {
-			DBPATH = os.Getenv("DBPATH")
+		// Re-read the environment instead of trusting the cached copy: main
+		// publishes the resolved -db path after flag parsing, which happens
+		// later than the first call to this function (main's init() reads the
+		// config tables). A path cached at that first call would otherwise be
+		// used for the whole process and could name a different file than -db.
+		if env := os.Getenv("DBPATH"); env != "" && env != DBPATH {
+			DBPATH = env
 		}
 		dbPath = DBPATH
 	}

@@ -66,11 +66,16 @@ upgrading an old install the app can fail with `no such column: jwt_secret` or
 
 It creates the missing tables and columns and changes no rows, so it is safe to
 run more than once (the second run reports that the schema is already current).
-The file it worked on is named in the output, which is worth checking: like the
-other commands, `-db` on a path that does not exist sets the app up there as a
-new database rather than failing. In `DB_STORAGE_ON_CIFS` mode the command
-refuses to run, because setup there builds a new file and copies it over the
-database. Run this before `-cmd set_admin_password` if both are needed.
+Unlike the other commands, it refuses a `-db` path that does not exist instead
+of setting a new database up there, because migrating an empty file would look
+like a success. In `DB_STORAGE_ON_CIFS` mode it also refuses, because setup
+there builds a new file and copies it over the database. Run this before
+`-cmd set_admin_password` if both are needed.
+
+The database is whichever file `-db` names. If `-db` is left out, the `DBPATH`
+environment variable is used instead, which is how the docker images point the
+app at their volume. When both are present `-db` wins, and a command run with
+neither is an error rather than a silent run against an empty database.
 
 ## JWT authentication
 
