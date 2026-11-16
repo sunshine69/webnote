@@ -152,15 +152,20 @@ func CreateAdminUser() {
 
 // CreatePublicReadUser - Used when u need an user obejct and the object have the public read access
 func CreatePublicReadUser() {
-	u := User{
+	user := User{
 		FirstName:  "Reader",
 		LastName:   "Public",
 		Email:      "public_read_user@gonote.com",
 		SaltLength: int8(16),
 		GroupNames: "default",
 	}
-	u.SetUserPassword("1qa2ws")
-	mlog.Info("Create new user %v - id %d\n", u, u.ID)
+	// This account only exists to own public-read objects, nobody signs in with
+	// it, so it gets a crypto-random password instead of the shared default one.
+	// The value is deliberately never printed or returned: 35 characters over
+	// MakePassword's 90 character alphabet is unguessable, and because nobody is
+	// ever given it, the account can not be used to log in at all.
+	user.SetUserPassword(u.MakePassword(35))
+	mlog.Info("Create new user %v - id %d\n", user, user.ID)
 }
 
 // SetupDefaultConfig - Setup/reset default configuration set
