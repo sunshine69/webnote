@@ -1090,7 +1090,11 @@ func main() {
 
 		Next run remove the option -setup to start the app
 
-		The command after -cmd can be: set_admin_password, set_admin_otp, add_user
+		The command after -cmd can be: set_admin_password, set_admin_otp, add_user, db_migrate
+
+		If the app fails with 'no such column' or 'no such table' after an upgrade, the
+		database is older than this build: run -cmd db_migrate against it first. It only
+		creates what is missing and never changes existing rows.
 
 		You have to run set_admin_otp to get the OTP QR image produced in the current directory and use it for admin login.
 
@@ -1113,6 +1117,25 @@ func main() {
 	ServerPort = *port
 
 	os.Setenv("DBPATH", *dbPath)
+	if *cmd == "db_migrate" {
+		// Handle it here, before anything reads the config tables: the command
+		// only needs the schema, and a database old or broken enough to need it
+		// would otherwise die inside a config lookup instead of reporting what is
+		// wrong with it.
+		if _, err := os.Stat(*dbPath); errors.Is(err, os.ErrNotExist) {
+			// A missing file normally means "fresh install, run setup". For
+			// db_migrate it is a wrong path, and setting a database up there would
+			// report a successful migration of an empty file.
+			fmt.Printf("database not found: %s\n", *dbPath)
+			fmt.Printf("check the -db path, or use -setup to create a new database\n")
+			os.Exit(1)
+		}
+		if e := m.MigrateDatabaseSchema(); e != nil {
+			fmt.Printf("db_migrate failed: %v\n", e)
+			os.Exit(1)
+		}
+		return
+	}
 	if _, err := os.Stat(*dbPath); errors.Is(err, os.ErrNotExist) {
 		*setup = true
 	}
@@ -1156,7 +1179,8 @@ func main() {
 			set_admin_otp
 			set_admin_email
 			add_user - take more opt username, password, group
-			scan_attachment - take option attachmentdir or leave it empty to use the default 'uploads' folder`)
+			scan_attachment - take option attachmentdir or leave it empty to use the default 'uploads' folder
+			db_migrate - add the tables and columns missing from a database created by an older webnote`)
 		case "set_admin_password":
 			m.SetAdminPassword()
 		case "set_admin_otp":

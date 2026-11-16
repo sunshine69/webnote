@@ -54,6 +54,24 @@ login expects - `base64(sha512(password || salt) || salt)` with a `salt_length`
 byte random salt - and writes the hash and that length together, since either one
 alone makes the row unverifiable. Also type it at a prompt; piping is refused.
 
+## Upgrading an older database
+
+Schema changes are not applied automatically to an existing database, so after
+upgrading an old install the app can fail with `no such column: jwt_secret` or
+`no such table: ...`. Add what is missing with:
+
+```
+./webnote-go -db webnote.db -cmd db_migrate
+```
+
+It creates the missing tables and columns and changes no rows, so it is safe to
+run more than once (the second run reports that the schema is already current).
+The file it worked on is named in the output, which is worth checking: like the
+other commands, `-db` on a path that does not exist sets the app up there as a
+new database rather than failing. In `DB_STORAGE_ON_CIFS` mode the command
+refuses to run, because setup there builds a new file and copies it over the
+database. Run this before `-cmd set_admin_password` if both are needed.
+
 ## JWT authentication
 
 Every route accepts an `Authorization: Bearer <jwt>` token instead of a login session. The token is
