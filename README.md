@@ -48,6 +48,12 @@ Run it at a prompt, not piped or scripted: the password is read through
 `terminal.ReadPassword`, which needs a real terminal. Piping it in is refused with
 an error and leaves the password unchanged.
 
+`reset-user-password.sh` does the same thing straight against the sqlite file, for
+any user (`-email`) when you cannot run the binary at all. It builds the hash the
+login expects - `base64(sha512(password || salt) || salt)` with a `salt_length`
+byte random salt - and writes the hash and that length together, since either one
+alone makes the row unverifiable. Also type it at a prompt; piping is refused.
+
 ## JWT authentication
 
 Every route accepts an `Authorization: Bearer <jwt>` token instead of a login session. The token is
