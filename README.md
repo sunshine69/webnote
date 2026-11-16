@@ -20,6 +20,34 @@ go test ./models -run TestIdentity   # JWT -> identity mapping and the permissio
 go test ./...                        # app and models packages
 ```
 
+## Changing the admin password
+
+The default login after `-setup` is `admin@admin.com` / `1qa2ws`. To change it, log
+in, open `/edituser`, put the current password in **Password** (the confirmation
+field) and the replacement in the new-password field, then click **Add/Edit User**.
+Log out and back in with the new password.
+
+If you changed the password on a build from before this fix, the login may have
+stopped working: the password change hashed the new password with an empty salt
+while writing the configured salt length into the user row, so the next login
+sliced a salt out of a hash that had none. Such rows are repaired automatically on
+the next successful login - the salt length is derived from the hash itself, which
+is what has to agree with it - and re-hashed with the configured salt, so the
+second login needs no repair. Accounts are only ever repaired when the password
+supplied is correct; a row that already verifies at its own salt length is left
+untouched.
+
+As a last resort, if you cannot remember the password at all, reset it from an
+interactive terminal:
+
+```
+./webnote-go -db webnote.db -cmd set_admin_password
+```
+
+Run it at a prompt, not piped or scripted: the password is read through
+`terminal.ReadPassword`, which needs a real terminal. Piping it in is refused with
+an error and leaves the password unchanged.
+
 ## JWT authentication
 
 Every route accepts an `Authorization: Bearer <jwt>` token instead of a login session. The token is

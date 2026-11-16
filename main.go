@@ -683,12 +683,6 @@ func DoEditUser(w http.ResponseWriter, r *http.Request) {
 			Address:     m.GetRequestValue(r, "address"),
 			GroupNames:  m.GetRequestValue(r, "group_names", "default"),
 		}
-		// The JWT secret actions only touch jwt_secret; the password fields are
-		// left empty on that part of the form, so writing the password here would
-		// blank out the user's login password.
-		if action != "Generate JWT Secret" && action != "Set JWT Secret" {
-			userData.SetUserPassword(newPassword)
-		}
 		if cUser.Email != userEmail {
 			//We are updating other user, not current user. We need to be admin to do so
 			if cUser.Email != m.Settings.ADMIN_EMAIL {
@@ -698,13 +692,19 @@ func DoEditUser(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		//Checking admin password to confirm
-		if !u.VerifyHash(password, cUser.PasswordHash, int(cUser.SaltLength)) {
+		if !cUser.VerifyPassword(password) {
 			mlog.Error(fmt.Errorf("permission denied. Old/Admin password provided incorrect"))
 			fmt.Fprintf(w, "Permission denied")
 			return
 		}
 		switch action {
 		case "Add/Edit User":
+			// Hash only now: this runs after the old password has been confirmed,
+			// so a wrong confirmation can no longer leave the account with a
+			// password nobody asked for. SetUserPassword also picks up the
+			// configured salt length for this bare struct, which is what previously
+			// logged users out after a password change.
+			userData.SetUserPassword(newPassword)
 			user := m.UserNew(userData)
 			fmt.Fprintf(w, "OK user detail updated for %s. You need to generate TOP QR code using previous form", user.Email)
 		case "Generate new OTP QR image":

@@ -188,6 +188,10 @@ func SetupDefaultConfig() {
 		//note_revision to keep
 		"revision_to_keep": "1000",
 		"admin_email":      "admin@admin.com",
+		// Password hashing reads this when a user row carries no salt_length, and
+		// SetUserPassword writes the value it hashed with back to the row, so the
+		// two stay consistent.
+		"salt_length": "12",
 	}
 	for key, val := range configSet {
 		fmt.Printf("Inserting %s - %s\n", key, val)

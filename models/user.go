@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/base64"
 	"fmt"
 	"log"
 	"strconv"
@@ -271,12 +272,7 @@ func VerifyLogin(username, password, otp, userIP string) (*User, error) {
 			return nil, fmt.Errorf("max attempts reached")
 		}
 		user.AttemptCount = user.AttemptCount + 1
-		if user.SaltLength == 0 {
-			saltLengthStr := GetConfigSave("salt_length", "12")
-			saltLength, _ := strconv.Atoi(saltLengthStr)
-			user.SaltLength = int8(saltLength)
-		}
-		if !u.VerifyHash(password, user.PasswordHash, int(user.SaltLength)) {
+		if !user.VerifyPassword(password) {
 			user.Save()
 			return nil, fmt.Errorf("fail Password")
 		}
@@ -306,8 +302,97 @@ func VerifyLogin(username, password, otp, userIP string) (*User, error) {
 	return user, nil
 }
 
+// configuredSaltLength - the salt length to hash with when a caller hands us a
+// user that has none, and the length a repaired row is rewritten with. Reading
+// it from config keeps this and any operator expectation in the same place; the
+// value actually used is always written back to the row by SetUserPassword, so
+// verification can depend on the row rather than on config staying put.
+func configuredSaltLength() int8 {
+	// GetConfig rather than GetConfigSave: hashing must not depend on being able
+	// to write the config row back, which fails during the first setup run when
+	// the appconfig table does not exist yet.
+	saltLength, _ := strconv.Atoi(GetConfig("salt_length", "12"))
+	if saltLength <= 0 || saltLength > 127 {
+		return 12
+	}
+	return int8(saltLength)
+}
+
+// saltLengthFromHash - recover the salt length a stored hash was built with.
+// ComputeHash appends the raw salt after the 64 byte SHA-512 digest, so
+// whatever remains of the decoded hash is the salt. Callers that only have
+// salt_length = 0 to go by (rows written before the length was carried through
+// every write path) can ask the hash itself instead of guessing.
+// The second return reports whether the length could be derived at all, which
+// matters because a length of zero is itself a legitimate answer - rows hashed
+// before the length was persisted really do carry no salt.
+func saltLengthFromHash(passwordHash string) (int, bool) {
+	decoded, e := base64.StdEncoding.DecodeString(passwordHash)
+	if e != nil || len(decoded) < 64 {
+		return 0, false
+	}
+	return len(decoded) - 64, true
+}
+
+// VerifyPassword - check a password against a stored hash, tolerating rows
+// whose recorded salt_length does not match the hash.
+//
+// The salt is appended after the 64 byte digest, so the length it was built
+// with is always recoverable from the hash itself, and that is the only value
+// that can verify. Rows disagreeing with their own hash exist for two reasons:
+// the edit user page used to hash with an empty salt while VerifyLogin then
+// substituted the configured length, and that failed login saved the guessed
+// length back to the row - turning a recoverable salt_length of 0 into an
+// unrecoverable 12. So derive from the hash, and only fall back to the stored
+// value when the hash is too short to read a salt out of.
+//
+// When the two disagree the row is repaired, because leaving it wrong means
+// every later verification has to derive it again.
+func (user *User) VerifyPassword(password string) bool {
+	decoded, e := base64.StdEncoding.DecodeString(user.PasswordHash)
+	if e != nil {
+		return false
+	}
+	stored := int(user.SaltLength)
+	// VerifyHash slices off the last saltLength bytes, so a stored length
+	// bigger than the hash would panic rather than just fail.
+	if stored < 0 || stored > len(decoded) {
+		stored = 0
+	}
+	// Try what the row says first, then what the hash says. Both are needed: a
+	// row can be wrong in either direction, and only one of them can verify.
+	candidates := []int{stored}
+	if derived, readable := saltLengthFromHash(user.PasswordHash); readable && derived != stored {
+		candidates = append(candidates, derived)
+	}
+	for _, l := range candidates {
+		if !u.VerifyHash(password, user.PasswordHash, l) {
+			continue
+		}
+		// The password is right and the plaintext is in hand, so repair the row
+		// where it actually needs it: either the column did not verify (it
+		// disagreed with its own hash, so leaving it would mean deriving again on
+		// every login), or the hash carries no salt at all. A row that verified at
+		// its own salt length is healthy and left exactly as it is, even if that
+		// length is not the configured one.
+		if l != stored || (l == 0 && configuredSaltLength() != 0) {
+			user.SaltLength = configuredSaltLength()
+			user.SetUserPassword(password)
+		}
+		return true
+	}
+	return false
+}
+
 func (user *User) SetUserPassword(p string) {
 	user.Save()
+	// A zero here means the caller built a bare User{} from form values, and
+	// MakeSalt(0) returns an empty salt: the hash would then be unverifiable
+	// for anyone who reads salt_length back as 12. Pick the configured length
+	// and persist it below so hash and stored length always agree.
+	if user.SaltLength == 0 {
+		user.SaltLength = configuredSaltLength()
+	}
 	salt := u.MakeSalt(user.SaltLength)
 	PasswordHash := u.ComputeHash(p, *salt)
 	DB := GetDB("")

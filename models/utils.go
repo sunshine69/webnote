@@ -68,9 +68,27 @@ func AddUser(in map[string]interface{}) {
 
 func SetAdminPassword() {
 	u := GetUser(Settings.ADMIN_EMAIL)
+	if u == nil {
+		fmt.Printf("can not find admin user %s\n", Settings.ADMIN_EMAIL)
+		return
+	}
 	fmt.Printf("please type in the password (mandatory): ")
-	password, _ := terminal.ReadPassword(int(os.Stdin.Fd()))
+	password, e := terminal.ReadPassword(int(os.Stdin.Fd()))
+	// Reading needs a real terminal. Under a pipe or a script the read fails and
+	// returns nothing, which would store an empty password - and an empty password
+	// is one that VerifyHash accepts, locking nobody out of the admin account. So
+	// stop instead of quietly proceeding.
+	if e != nil {
+		fmt.Printf("\ncan not read password: %v\n"+
+			"run this command at a terminal prompt, not piped or scripted\n", e)
+		return
+	}
+	if len(password) == 0 {
+		fmt.Printf("\npassword is empty, nothing changed\n")
+		return
+	}
 	u.SetUserPassword(string(password))
+	fmt.Printf("\npassword updated for %s\n", u.Email)
 }
 
 func SetAdminEmail(email string) {
