@@ -377,10 +377,9 @@ func SetupAppDatabase() {
 		description text
 	);
 	CREATE UNIQUE INDEX IF NOT EXISTS groupidx ON ngroup(name);
-	DELETE FROM ngroup;
-	INSERT INTO ngroup(name, description) VALUES("default", "default group");
-	INSERT INTO ngroup(name, description) VALUES("family", "family group");
-	INSERT INTO ngroup(name, description) VALUES("friend", "friend group");
+	INSERT OR IGNORE INTO ngroup(name, description) VALUES("default", "default group");
+	INSERT OR IGNORE INTO ngroup(name, description) VALUES("family", "family group");
+	INSERT OR IGNORE INTO ngroup(name, description) VALUES("friend", "friend group");
 
 	CREATE TABLE IF NOT EXISTS user_group (
 		id integer NOT NULL PRIMARY KEY,
