@@ -7,10 +7,12 @@ import (
 	"html/template"
 	"math/big"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/jbrodriguez/mlog"
 	u "github.com/sunshine69/golang-tools/utils"
 	m "github.com/sunshine69/webnote-go/models"
 )
@@ -209,6 +211,15 @@ const onetimeDisplayTemplate = `<!DOCTYPE html>
 </html>
 `
 
+// onetimeKeyLen is the length of the random AES key generated for each share
+// link. The key is not stored server side - it travels to the recipient in the
+// k= parameter of the URL, so the note row alone is useless without the link.
+const onetimeKeyLen = 16
+
+// GenerateOnetimeSecURL - create a one time secret note.
+// A random key is generated for every link and the secret is encrypted (u.Encrypt)
+// with it before it goes into the note; the key is appended to the share link as
+// ?k=<key>. Only someone holding the full link can decrypt the content.
 func GenerateOnetimeSecURL(w http.ResponseWriter, r *http.Request) {
 	submit_type := m.GetRequestValue(r, "submit", "")
 	base_url := m.GetRequestValue(r, "base_url", "")
@@ -244,9 +255,20 @@ func GenerateOnetimeSecURL(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	// Every link gets its own random key and the note only ever holds the
+	// ciphertext of the secret - the key is not stored anywhere server side.
+	secretKey := u.GenRandomString(onetimeKeyLen)
+	secretEnc, err := u.Encrypt(secret, secretKey, u.DefaultEncryptionConfig())
+	if err != nil {
+		u.CheckErrNonFatal(err, "GenerateOnetimeSecURL")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprint(w, `{"error":"ERROR failed to encrypt secret"}`)
+		return
+	}
 	secnote := m.NoteNew(m.Note{
 		Title:     note_title,
-		Content:   secret,
+		Content:   secretEnc,
 		RawEditor: 1,
 		Object: m.Object{
 			Permission: 0,
@@ -255,7 +277,9 @@ func GenerateOnetimeSecURL(w http.ResponseWriter, r *http.Request) {
 		}})
 	secnote.Save()
 
-	secURL := fmt.Sprintf("%s/nocsrf/onetimesec/display-%s", base_url, note_title)
+	// The key rides along in the link as k=<key>. GenRandomString can produce
+	// characters that are not URL safe (& = # + % / ...) so escape it.
+	secURL := fmt.Sprintf("%s/nocsrf/onetimesec/display-%s?k=%s", base_url, note_title, url.QueryEscape(secretKey))
 	resp := struct {
 		Link   string `json:"link"`
 		Secret string `json:"password"`
@@ -281,9 +305,26 @@ func GetOnetimeSecret(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(note_id_str, "display-") {
 		note_id_str = strings.TrimPrefix(note_id_str, "display-")
 		base_url := m.GetConfig("base_url", "")
+		// The k=<key> param must survive this intermediate page, otherwise the
+		// final page has nothing to decrypt the note with.
+		key_q := r.URL.Query().Get("k")
+		if key_q != "" {
+			note_id_str = fmt.Sprintf("%s?k=%s", note_id_str, url.QueryEscape(key_q))
+		}
+		// k is percent-encoded above, so the href below cannot be broken by the
+		// key (or by base_url from config) closing the attribute.
 		html := fmt.Sprintf(`<html><body align="center"><h2><a href="%s/nocsrf/onetimesec/%s">Click to get the secret:</a></h2></body></html>`, base_url, note_id_str)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(html))
+		return
+	}
+
+	// The key only ever came in the link (k=<key>), it is never stored here.
+	// Ask for it before touching the note so a plain missing parameter does not
+	// burn a secret that was never read.
+	secKey := m.GetRequestValue(r, "k", "")
+	if secKey == "" {
+		http.Error(w, "ERROR missing key parameter k", http.StatusBadRequest)
 		return
 	}
 
@@ -293,11 +334,20 @@ func GetOnetimeSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sec := note_sec.Content
+	// A wrong key also deletes the note: that keeps this one-time-only and stops
+	// anyone from brute forcing keys against the stored ciphertext.
 	note_sec.Delete()
+
+	secPlain, err := u.Decrypt(sec, secKey, u.DefaultEncryptionConfig())
+	if err != nil {
+		mlog.Warning("GetOnetimeSecret decrypt failed (wrong key?) %v\n", err)
+		http.Error(w, "ERROR can not decrypt this secret - wrong or already used key", http.StatusBadRequest)
+		return
+	}
 
 	// Encode to base64 so arbitrary bytes (including <, >, &, quotes, unicode)
 	// round-trip to the browser intact and are never parsed as markup.
-	secretB64 := base64.StdEncoding.EncodeToString([]byte(sec))
+	secretB64 := base64.StdEncoding.EncodeToString([]byte(secPlain))
 
 	tmpl := template.Must(template.New("onetime").Parse(onetimeDisplayTemplate))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
